@@ -266,6 +266,21 @@ func TestTableMetadataEqualIgnoresOmittedRequiredFalse(t *testing.T) {
 	}
 }
 
+func TestTableMetadataEqualIgnoresServerGeneratedFields(t *testing.T) {
+	t.Parallel()
+
+	configured := `{"iceberg":{"schema":{"fields":[{"name":"order_id","type":"long","required":true}]}}}`
+	remote := `{"fullMetadata":{"format-version":2,"last-column-id":1},"iceberg":{"schema":{"fields":[{"name":"order_id","type":"long","required":true}]},"tableUuid":"table-id"}}`
+	if !tableMetadataEqual(configured, remote) {
+		t.Fatal("expected server-generated table metadata to compare equal")
+	}
+
+	changed := `{"iceberg":{"schema":{"fields":[{"name":"order_id","type":"string","required":true}]}}}`
+	if tableMetadataEqual(changed, remote) {
+		t.Fatal("expected a configured schema change to compare different")
+	}
+}
+
 func TestEquivalentTableMetadataKeepsImportedState(t *testing.T) {
 	t.Parallel()
 

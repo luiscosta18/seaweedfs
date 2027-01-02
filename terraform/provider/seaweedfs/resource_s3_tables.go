@@ -2,7 +2,7 @@ package seaweedfs
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"reflect"
 	"strings"
@@ -523,13 +523,13 @@ func (r *s3TableResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var metadata json.RawMessage
+	var metadata jsontext.Value
 	if !plan.Metadata.IsNull() && !plan.Metadata.IsUnknown() && plan.Metadata.ValueString() != "" {
-		if !json.Valid([]byte(plan.Metadata.ValueString())) {
+		if !jsontext.Value(plan.Metadata.ValueString()).IsValid() {
 			resp.Diagnostics.AddError("Invalid table metadata", "metadata must contain valid JSON.")
 			return
 		}
-		metadata = json.RawMessage(plan.Metadata.ValueString())
+		metadata = jsontext.Value(plan.Metadata.ValueString())
 	}
 	tags, tagDiags := stringMapFromTerraformMap(ctx, plan.Tags)
 	resp.Diagnostics.Append(tagDiags...)
@@ -729,7 +729,9 @@ func normalizeTableMetadata(raw string) (string, error) {
 		return "", err
 	}
 	if document, ok := value.(map[string]any); ok {
+		delete(document, "fullMetadata")
 		if iceberg, ok := document["iceberg"].(map[string]any); ok {
+			delete(iceberg, "tableUuid")
 			if schema, ok := iceberg["schema"].(map[string]any); ok {
 				if fields, ok := schema["fields"].([]any); ok {
 					for _, rawField := range fields {
@@ -741,11 +743,11 @@ func normalizeTableMetadata(raw string) (string, error) {
 			}
 		}
 	}
-	normalized, err := json.Marshal(omitNullJSONValues(value))
+	normalized, err := marshalSorted(omitNullJSONValues(value))
 	if err != nil {
 		return "", err
 	}
-	return string(normalized), nil
+	return normalized, nil
 }
 
 func nullUnknownValues(ctx context.Context, model any) {
