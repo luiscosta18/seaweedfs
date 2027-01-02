@@ -281,6 +281,22 @@ func TestTableMetadataEqualIgnoresServerGeneratedFields(t *testing.T) {
 	}
 }
 
+func TestTableMetadataEqualComparesConfiguredServerFields(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ a, b string }{
+		{`{"fullMetadata":{"format-version":1}}`, `{"fullMetadata":{"format-version":2}}`},
+		{`{"iceberg":{"tableUuid":"a"}}`, `{"iceberg":{"tableUuid":"b"}}`},
+	} {
+		if tableMetadataEqual(tc.a, tc.b) {
+			t.Errorf("expected %s and %s to compare different", tc.a, tc.b)
+		}
+		if !tableMetadataEqual(tc.a, tc.a) {
+			t.Errorf("expected %s to equal itself", tc.a)
+		}
+	}
+}
+
 func TestEquivalentTableMetadataKeepsImportedState(t *testing.T) {
 	t.Parallel()
 
