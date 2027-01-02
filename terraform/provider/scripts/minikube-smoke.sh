@@ -73,6 +73,9 @@ cleanup() {
   if [[ -n "${TMP_CONFIG:-}" ]]; then
     rm -f -- "$TMP_CONFIG"
   fi
+  if [[ -n "${TMP_MIRROR:-}" ]]; then
+    rm -rf -- "$TMP_MIRROR"
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -101,11 +104,20 @@ fi
 mkdir -p "$ROOT/bin"
 (cd "$ROOT" && go build -o bin/terraform-provider-seaweedfs .)
 
+TMP_MIRROR=$(mktemp -d)
+MIRROR_PLUGIN_DIR="$TMP_MIRROR/registry.opentofu.org/seaweedfs/seaweedfs/0.1.0/linux_amd64"
+mkdir -p "$MIRROR_PLUGIN_DIR"
+cp "$ROOT/bin/terraform-provider-seaweedfs" "$MIRROR_PLUGIN_DIR/terraform-provider-seaweedfs_v0.1.0"
+
 TMP_CONFIG=$(mktemp)
 cat >"$TMP_CONFIG" <<EOF
 provider_installation {
   dev_overrides {
     "seaweedfs/seaweedfs" = "$ROOT/bin"
+  }
+  filesystem_mirror {
+    path    = "$TMP_MIRROR"
+    include = ["registry.opentofu.org/seaweedfs/seaweedfs"]
   }
   direct {}
 }
@@ -114,6 +126,7 @@ EOF
 export TF_CLI_CONFIG_FILE="$TMP_CONFIG"
 export TF_IN_AUTOMATION=1
 cd "$ROOT/examples/full"
+tofu init -backend=false -input=false
 tofu validate
 tofu apply -input=false -auto-approve \
   -var="seaweedfs_endpoint=$ENDPOINT" \
