@@ -135,7 +135,7 @@ func (c *iamClient) CreateS3Table(ctx context.Context, bucketARN, namespace, nam
 	request := struct {
 		Name     string            `json:"name"`
 		Format   string            `json:"format"`
-		Metadata jsontext.Value    `json:"metadata,omitempty"`
+		Metadata jsontext.Value    `json:"metadata,omitzero"`
 		Tags     map[string]string `json:"tags,omitempty"`
 	}{Name: name, Format: format, Metadata: metadata, Tags: tags}
 	var response struct {

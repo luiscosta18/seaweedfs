@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -319,6 +320,29 @@ func TestS3TableRefreshIgnoresCommittedFullMetadata(t *testing.T) {
 	}, &diagnostics)
 	if diagnostics.HasError() || state.Metadata.ValueString() != configured {
 		t.Fatalf("metadata = %s, %v, want the configured document", state.Metadata.ValueString(), diagnostics)
+	}
+}
+
+func TestCreateS3TableSendsEmptyMetadataObject(t *testing.T) {
+	for _, tc := range []struct{ metadata, want string }{
+		{"{}", `{"name":"t","format":"LANCE","metadata":{}}`},
+		{"", `{"name":"t","format":"LANCE"}`},
+	} {
+		var body []byte
+		client := testIAMClient(t, func(w http.ResponseWriter, r *http.Request) {
+			body, _ = io.ReadAll(r.Body)
+			_, _ = w.Write([]byte(`{}`))
+		})
+		var metadata []byte
+		if tc.metadata != "" {
+			metadata = []byte(tc.metadata)
+		}
+		if _, err := client.CreateS3Table(context.Background(), "arn", "ns", "t", "LANCE", metadata, nil); err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != tc.want {
+			t.Errorf("request = %s, want %s", body, tc.want)
+		}
 	}
 }
 
