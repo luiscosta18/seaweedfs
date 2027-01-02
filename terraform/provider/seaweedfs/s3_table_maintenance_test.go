@@ -281,19 +281,44 @@ func TestTableMetadataEqualIgnoresServerGeneratedFields(t *testing.T) {
 	}
 }
 
-func TestTableMetadataEqualComparesConfiguredServerFields(t *testing.T) {
+func TestEquivalentTableMetadataPlansConfiguredServerFields(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ a, b string }{
-		{`{"fullMetadata":{"format-version":1}}`, `{"fullMetadata":{"format-version":2}}`},
-		{`{"iceberg":{"tableUuid":"a"}}`, `{"iceberg":{"tableUuid":"b"}}`},
+	for _, tc := range []struct {
+		name, stored, planned string
+		keepsState            bool
+	}{
+		{"fullMetadata changed", `{"fullMetadata":{"format-version":1}}`, `{"fullMetadata":{"format-version":2}}`, false},
+		{"fullMetadata added", `{"iceberg":{}}`, `{"iceberg":{},"fullMetadata":{"format-version":2}}`, false},
+		{"fullMetadata omitted", `{"iceberg":{},"fullMetadata":{"format-version":2}}`, `{"iceberg":{}}`, true},
+		{"fullMetadata reordered", `{"fullMetadata":{"a":1,"b":2}}`, `{"fullMetadata":{"b":2,"a":1}}`, true},
+		{"tableUuid changed", `{"iceberg":{"tableUuid":"a"}}`, `{"iceberg":{"tableUuid":"b"}}`, false},
+		{"tableUuid omitted", `{"iceberg":{"tableUuid":"a"}}`, `{"iceberg":{}}`, true},
 	} {
-		if tableMetadataEqual(tc.a, tc.b) {
-			t.Errorf("expected %s and %s to compare different", tc.a, tc.b)
+		req := planmodifier.StringRequest{StateValue: types.StringValue(tc.stored), PlanValue: types.StringValue(tc.planned)}
+		resp := planmodifier.StringResponse{PlanValue: req.PlanValue}
+		equivalentTableMetadata{}.PlanModifyString(context.Background(), req, &resp)
+		want := tc.planned
+		if tc.keepsState {
+			want = tc.stored
 		}
-		if !tableMetadataEqual(tc.a, tc.a) {
-			t.Errorf("expected %s to equal itself", tc.a)
+		if resp.PlanValue.ValueString() != want {
+			t.Errorf("%s: planned %s, want %s", tc.name, resp.PlanValue.ValueString(), want)
 		}
+	}
+}
+
+func TestS3TableRefreshIgnoresCommittedFullMetadata(t *testing.T) {
+	t.Parallel()
+
+	configured := `{"fullMetadata":{"last-sequence-number":0}}`
+	state := s3TableResourceModel{Metadata: types.StringValue(configured)}
+	var diagnostics diag.Diagnostics
+	(&s3TableResource{}).setState(context.Background(), &state, s3Table{
+		Metadata: []byte(`{"fullMetadata":{"last-sequence-number":7}}`),
+	}, &diagnostics)
+	if diagnostics.HasError() || state.Metadata.ValueString() != configured {
+		t.Fatalf("metadata = %s, %v, want the configured document", state.Metadata.ValueString(), diagnostics)
 	}
 }
 

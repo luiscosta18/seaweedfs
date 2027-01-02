@@ -712,62 +712,63 @@ func (equivalentTableMetadata) PlanModifyString(_ context.Context, req planmodif
 	if req.StateValue.IsNull() || req.StateValue.IsUnknown() || req.PlanValue.IsNull() || req.PlanValue.IsUnknown() {
 		return
 	}
-	if tableMetadataEqual(req.StateValue.ValueString(), req.PlanValue.ValueString()) {
+	stored, planned := req.StateValue.ValueString(), req.PlanValue.ValueString()
+	if tableMetadataEqual(stored, planned) && configuredServerFieldsEqual(stored, planned) {
 		resp.PlanValue = req.StateValue
 	}
 }
 
+// tableMetadataEqual ignores the fields that the server generates and updates.
 func tableMetadataEqual(a, b string) bool {
-	na, nb, err := normalizeTableMetadata(a, b)
-	return err == nil && na == nb
+	na, errA := normalizeTableMetadata(a)
+	nb, errB := normalizeTableMetadata(b)
+	return errA == nil && errB == nil && na == nb
 }
 
-// normalizeTableMetadata drops the fields that the server generates only when
-// one document lacks them, so a change to a configured value still shows.
-func normalizeTableMetadata(a, b string) (string, string, error) {
-	va, err := decodeJSONValue(a)
+func normalizeTableMetadata(raw string) (string, error) {
+	value, err := decodeJSONValue(raw)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	vb, err := decodeJSONValue(b)
-	if err != nil {
-		return "", "", err
-	}
-	va, vb = omitNullJSONValues(va), omitNullJSONValues(vb)
-	documentA, _ := va.(map[string]any)
-	documentB, _ := vb.(map[string]any)
-	icebergA, _ := documentA["iceberg"].(map[string]any)
-	icebergB, _ := documentB["iceberg"].(map[string]any)
-	omitUnsharedKey(documentA, documentB, "fullMetadata")
-	omitUnsharedKey(icebergA, icebergB, "tableUuid")
-	omitRequiredFalse(icebergA)
-	omitRequiredFalse(icebergB)
-
-	na, err := marshalSorted(va)
-	if err != nil {
-		return "", "", err
-	}
-	nb, err := marshalSorted(vb)
-	return na, nb, err
-}
-
-func omitUnsharedKey(a, b map[string]any, key string) {
-	_, inA := a[key]
-	_, inB := b[key]
-	if inA != inB {
-		delete(a, key)
-		delete(b, key)
-	}
-}
-
-func omitRequiredFalse(iceberg map[string]any) {
-	schema, _ := iceberg["schema"].(map[string]any)
-	fields, _ := schema["fields"].([]any)
-	for _, rawField := range fields {
-		if field, ok := rawField.(map[string]any); ok && field["required"] == false {
-			delete(field, "required")
+	if document, ok := value.(map[string]any); ok {
+		delete(document, "fullMetadata")
+		if iceberg, ok := document["iceberg"].(map[string]any); ok {
+			delete(iceberg, "tableUuid")
+			if schema, ok := iceberg["schema"].(map[string]any); ok {
+				if fields, ok := schema["fields"].([]any); ok {
+					for _, rawField := range fields {
+						if field, ok := rawField.(map[string]any); ok && field["required"] == false {
+							delete(field, "required")
+						}
+					}
+				}
+			}
 		}
 	}
+	normalized, err := marshalSorted(omitNullJSONValues(value))
+	if err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
+
+// configuredServerFieldsEqual compares the fields that tableMetadataEqual
+// ignores, as far as the planned document sets them.
+func configuredServerFieldsEqual(stored, planned string) bool {
+	storedFull, storedUUID := tableMetadataServerFields(stored)
+	plannedFull, plannedUUID := tableMetadataServerFields(planned)
+	return (plannedFull == nil || reflect.DeepEqual(storedFull, plannedFull)) &&
+		(plannedUUID == nil || reflect.DeepEqual(storedUUID, plannedUUID))
+}
+
+func tableMetadataServerFields(raw string) (fullMetadata, tableUUID any) {
+	value, err := decodeJSONValue(raw)
+	if err != nil {
+		return nil, nil
+	}
+	document, _ := value.(map[string]any)
+	iceberg, _ := document["iceberg"].(map[string]any)
+	return document["fullMetadata"], iceberg["tableUuid"]
 }
 
 func nullUnknownValues(ctx context.Context, model any) {
